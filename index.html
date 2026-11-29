@@ -643,6 +643,11 @@ function overLimit(visits = S.visits) {
 }
 // Wert einer Liste von Besuchen, ohne die Besuche über dem Limit
 const worthOf = (vs, over = overLimit()) => vs.reduce((a, v) => a + (over.has(v.id) ? 0 : v.price), 0);
+// Sommer laut FTT: Freibäder und Badeseen gelten nur von Mai bis September
+const isSummer = d => { const m = +d.slice(5, 7); return m >= 5 && m <= 9; };
+// Sanfter Hinweis, wenn ein Freibad außerhalb des Sommers eingetragen wird. Speichern geht trotzdem.
+const summerWarn = (pid, dates) => SUMMER_ONLY.includes(pid) && dates.some(d => d && !isSummer(d))
+  ? '<div class="note warnnote" style="margin:10px 0 0">Freibäder und Badeseen gelten mit dem FTT nur im Sommer. Stimmt das Datum?</div>' : '';
 const fttLink = pid => {
   if (FTT_SLUG[pid]) return 'https://www.freizeitticket.at/' + FTT_SLUG[pid] + '/';
   const p = PARTNERS.find(x => x.id === pid);
@@ -1543,6 +1548,7 @@ function renderSheetInner() {
         <div class="chips">${quick.map(([l, v]) => `<button class="chip" data-action="quick-date" data-date="${v}" aria-pressed="${d === v}">${l}</button>`).join('')}</div>
         <input class="input date-big" type="date" id="sheet-date" value="${d}" min="${SEASON.start}" max="${todayIso()}">
         <p class="hint">Oder tipp aufs Datum und wähl einen Tag seit Saisonstart (1. Oktober).</p>
+        <div id="date-warn" role="status">${summerWarn(sheet.pid, [d])}</div>
         ${sheet.editId ? '' : `<button class="btn btn-ghost multi-btn" data-action="multi-on">${ic('cal', 18)} Mehrere Tage auf einmal nachtragen</button>`}</div>`}
       <div class="field"><label class="lab" for="sheet-price">Preis ohne Freizeitticket</label>
         <div class="money"><input class="input" id="sheet-price" inputmode="decimal" placeholder="0" value="${esc(priceVal)}"><span>€</span></div>
@@ -1616,7 +1622,7 @@ function multiDatePicker(p) {
       <div class="cal">${['Mo','Di','Mi','Do','Fr','Sa','So'].map(w => `<span class="wd">${w}</span>`).join('')}${cells}</div>
     </div>
     <p class="hint"><b>${n ? n + (n === 1 ? ' Tag' : ' Tage') + ' ausgewählt' : 'Tipp alle Tage an, an denen du dort warst.'}</b>${already.size ? ' Umrandete Tage hast du hier schon eingetragen.' : ''}</p>
-    <div role="status">${limNote ? `<div class="note warnnote" style="margin:10px 0 0">${limNote}</div>` : ''}</div>
+    <div role="status">${limNote ? `<div class="note warnnote" style="margin:10px 0 0">${limNote}</div>` : ''}${summerWarn(sheet.pid, sheet.dates)}</div>
     <button class="linkish" style="padding-left:0" data-action="multi-off">Doch nur einen Tag</button></div>`;
 }
 function keepSheetInputs() {
@@ -1961,6 +1967,7 @@ document.addEventListener('input', e => {
     $('#orte-grid').innerHTML = orteGrid();   // nur das Raster neu zeichnen, damit der Cursor im Feld bleibt
   }
   if (t.id === 'sheet-q') { sheet.q = t.value; $('#sheet-results').innerHTML = sheetResults(); }
+  if (t.id === 'sheet-date' && sheet && $('#date-warn')) $('#date-warn').innerHTML = summerWarn(sheet.pid, [t.value]);   // nur den Hinweis tauschen, Fokus bleibt
   if (ob && t.id === 'ob-name') { ob.name = t.value; }
   if (ob && t.id === 'ob-year') {
     t.value = t.value.replace(/\D/g, '').slice(0, 4);   // nur Ziffern zulassen
