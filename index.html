@@ -278,6 +278,15 @@ button.catrow:disabled{cursor:default;opacity:.6}
 .animal[aria-checked="true"]{color:var(--ink)}
 .animal[aria-checked="true"] .emo,.animal[aria-checked="true"] .animal-none{box-shadow:0 0 0 3px var(--bg),0 0 0 6px var(--accent)}
 
+/* Mehrere Tage */
+.multi-btn{width:100%;margin-top:10px;min-height:46px}
+.mcal{padding:10px 12px 14px}
+.mcal .cal{gap:5px}
+.mday{aspect-ratio:1/1;min-height:36px;border-radius:11px;border:none;background:var(--surface2);color:var(--ink);font-size:14px;font-weight:600;cursor:pointer;padding:0}
+.mday:disabled{background:transparent;color:var(--muted);opacity:.5;cursor:default}
+.mday.had{box-shadow:inset 0 0 0 2px var(--c-berg)}
+.mday.on{background:var(--accent);color:var(--accent-ink);font-weight:800}
+
 /* Gruppierte Suchliste */
 .list-cat{font-family:"Space Grotesk",Inter,sans-serif;font-size:14px;font-weight:600;color:var(--muted);margin:16px 4px 8px}
 .list-cat:first-child{margin-top:4px}
@@ -1459,7 +1468,15 @@ function renderPeople(box) {
       <a class="ext" href="#profil" data-action="close-sheet">${ic('gear', 18)} Einstellungen für ${esc(personName(person()))}</a>
     </div>`;
 }
+// Beim Neuzeichnen die Scroll-Position im Sheet behalten (z. B. beim Antippen mehrerer Tage)
 function renderSheet() {
+  const body = document.querySelector('#sheet-in .sheet-body'), top = body ? body.scrollTop : 0;
+  const same = sheet && renderSheet.lastMode === (sheet.mode || 'log') + (sheet.pid || '');
+  renderSheetInner();
+  renderSheet.lastMode = sheet ? (sheet.mode || 'log') + (sheet.pid || '') : '';
+  const nb = document.querySelector('#sheet-in .sheet-body'); if (nb && same) nb.scrollTop = top;
+}
+function renderSheetInner() {
   const box = $('#sheet-in');
   if (sheet.mode === 'people') { renderPeople(box); return; }
   if (sheet.mode === 'recap') { renderRecap(box); return; }
@@ -1503,16 +1520,17 @@ function renderSheet() {
       ${sheet.tarif === OTHER ? `<div class="field"><label class="lab" for="sheet-other">Welche Karte? (optional)</label>
         <input class="input" id="sheet-other" maxlength="40" placeholder="z. B. Tageskarte" value="${esc(sheet.otherName || '')}">
         <p class="hint">Gibst du einen Namen ein, steht die Karte beim nächsten Mal mit deinem Preis zur Auswahl.</p></div>` : ''}
-      <div class="field"><label class="lab" for="sheet-date">Wann?</label>
+      ${sheet.multi ? multiDatePicker(p) : `<div class="field"><label class="lab" for="sheet-date">Wann?</label>
         <div class="chips">${quick.map(([l, v]) => `<button class="chip" data-action="quick-date" data-date="${v}" aria-pressed="${d === v}">${l}</button>`).join('')}</div>
         <input class="input date-big" type="date" id="sheet-date" value="${d}" min="${SEASON.start}" max="${todayIso()}">
-        <p class="hint">Oder tipp aufs Datum und wähl einen Tag seit Saisonstart (1. Oktober).</p></div>
+        <p class="hint">Oder tipp aufs Datum und wähl einen Tag seit Saisonstart (1. Oktober).</p>
+        ${sheet.editId ? '' : `<button class="btn btn-ghost multi-btn" data-action="multi-on">${ic('cal', 18)} Mehrere Tage auf einmal nachtragen</button>`}</div>`}
       <div class="field"><label class="lab" for="sheet-price">Preis ohne Freizeitticket</label>
         <div class="money"><input class="input" id="sheet-price" inputmode="decimal" placeholder="0" value="${esc(priceVal)}"><span>€</span></div>
         <p class="hint">${hint}</p>
         ${sheet.pid && PLACE_INFO[sheet.pid] && PLACE_INFO[sheet.pid].url ? `<a class="ext" href="${PLACE_INFO[sheet.pid].url}" target="_blank" rel="noopener">${ic('ext', 16)} Preise beim Betreiber prüfen</a>` : ''}
         ${sheet.error ? `<p class="err" role="alert">${esc(sheet.error)}</p>` : ''}</div>
-      <div class="btn-row"><button class="btn btn-primary btn-big" data-action="save-visit">${sheet.editId ? 'Änderungen speichern' : 'Besuch speichern'}</button></div>
+      <div class="btn-row"><button class="btn btn-primary btn-big" data-action="save-visit">${sheet.editId ? 'Änderungen speichern' : sheet.multi && sheet.dates.length > 1 ? sheet.dates.length + ' Besuche speichern' : 'Besuch speichern'}</button></div>
       ${sheet.editId ? `<div class="btn-row" style="margin-top:10px"><button class="btn btn-danger btn-big" data-action="del" data-id="${sheet.editId}">${ic('trash', 20)} Besuch löschen</button></div>` : ''}
     </div>`;
 }
@@ -1526,10 +1544,55 @@ function sheetResults() {
   const row = p => `<button class="row" data-action="pick" data-pid="${esc(p.id)}">${placeIco(p)}
     <span class="main"><span class="name">${esc(p.name)}</span><span class="sub">${counts[p.id] ? counts[p.id] + '× besucht' : CATS[p.cat].label}</span></span>
     ${(() => { const t = lastTarif(p.id); const pr = t && priceFor(p.id, t); return pr ? `<span class="amt">${eur(pr.price)}</span>` : ''; })()}</button>`;
-  return CAT_ORDER.map(c => {
+  // Zuletzt eingetragen: die zwei Orte, die man zuletzt gespeichert hat, ganz oben (nur ohne Suchbegriff)
+  let recent = '';
+  if (!sheet.q.trim()) {
+    const ids = [];
+    S.visits.slice().sort((a, b) => (b.t || 0) - (a.t || 0)).forEach(v => {
+      if (ids.length < 2 && !ids.includes(v.pid) && allPlaces().some(p => p.id === v.pid)) ids.push(v.pid);
+    });
+    if (ids.length) {
+      recent = `<h3 class="list-cat">Zuletzt eingetragen</h3><div class="list">${ids.map(id => {
+        const p = placeById(id), t = lastTarif(id), pr = t && priceFor(id, t);
+        const last = S.visits.filter(v => v.pid === id).sort((a, b) => b.date.localeCompare(a.date))[0];
+        return `<button class="row" data-action="pick" data-pid="${esc(id)}">${placeIco(p)}
+          <span class="main"><span class="name">${esc(p.name)}</span><span class="sub">${t && t !== OTHER ? esc(t) + ', ' : ''}zuletzt ${dateLabel(last.date)}</span></span>
+          ${pr ? `<span class="amt">${eur(pr.price)}</span>` : ''}</button>`;
+      }).join('')}</div>`;
+    }
+  }
+  return recent + CAT_ORDER.map(c => {
     const items = list.filter(p => p.cat === c);
     return items.length ? `<h3 class="list-cat">${CATS[c].label}</h3><div class="list">${items.map(row).join('')}</div>` : '';
   }).join('');
+}
+function multiDatePicker(p) {
+  const [y, m] = sheet.mMonth;
+  const first = new Date(y, m, 1), offset = (first.getDay() + 6) % 7, days = new Date(y, m + 1, 0).getDate();
+  const today = todayIso();
+  const already = new Set(sheet.pid ? S.visits.filter(v => v.pid === sheet.pid).map(v => v.date) : []);
+  let cells = '';
+  for (let i = 0; i < offset; i++) cells += '<span></span>';
+  for (let d = 1; d <= days; d++) {
+    const key = `${y}-${pad(m + 1)}-${pad(d)}`;
+    const off = key > today || key < SEASON.start;
+    const on = sheet.dates.includes(key);
+    cells += `<button class="mday ${on ? 'on' : ''} ${already.has(key) ? 'had' : ''}" data-action="multi-day" data-day="${key}" ${off ? 'disabled' : ''}
+      aria-pressed="${on}" aria-label="${d}. ${MONTHS[m]}${already.has(key) ? ', hier schon eingetragen' : ''}">${d}</button>`;
+  }
+  const canPrev = `${y}-${pad(m + 1)}` > SEASON.start.slice(0, 7), canNext = `${y}-${pad(m + 1)}` < today.slice(0, 7);
+  const n = sheet.dates.length;
+  return `<div class="field"><span class="lab">An welchen Tagen warst du dort?</span>
+    <div class="card mcal">
+      <div class="cal-head">
+        <button class="icon-btn" data-action="multi-month" data-dir="-1" aria-label="Vorheriger Monat" ${canPrev ? '' : 'disabled'}>${ic('left')}</button>
+        <h2>${MONTHS[m]} ${y}</h2>
+        <button class="icon-btn" data-action="multi-month" data-dir="1" aria-label="Nächster Monat" ${canNext ? '' : 'disabled'}>${ic('right')}</button>
+      </div>
+      <div class="cal">${['Mo','Di','Mi','Do','Fr','Sa','So'].map(w => `<span class="wd">${w}</span>`).join('')}${cells}</div>
+    </div>
+    <p class="hint"><b>${n ? n + (n === 1 ? ' Tag' : ' Tage') + ' ausgewählt' : 'Tipp alle Tage an, an denen du dort warst.'}</b>${already.size ? ' Umrandete Tage hast du hier schon eingetragen.' : ''}</p>
+    <button class="linkish" style="padding-left:0" data-action="multi-off">Doch nur einen Tag</button></div>`;
 }
 function keepSheetInputs() {
   if ($('#sheet-date')) sheet.date = $('#sheet-date').value;
@@ -1540,14 +1603,15 @@ function saveVisit() {
   const wasReached = reachedNow();
   const priceRaw = ($('#sheet-price').value || '').trim().replace(',', '.');
   const price = parseFloat(priceRaw);
-  const date = $('#sheet-date').value;
+  const date = sheet.multi ? sheet.dates[0] : $('#sheet-date').value;
+  if (sheet.multi && !sheet.dates.length) { sheet.error = 'Tipp im Kalender mindestens einen Tag an.'; keepSheetInputs(); renderSheet(); return; }
   if (!(price >= 0) || priceRaw === '') { sheet.error = 'Gib den Preis ohne Freizeitticket ein, damit wir deine Ersparnis berechnen können.'; keepSheetInputs(); renderSheet(); $('#sheet-price').focus(); return; }
   if (!date || !inSeason(date)) { sheet.error = 'Das Datum muss in der Saison 2026/27 liegen.'; keepSheetInputs(); renderSheet(); return; }
   let tarif = sheet.tarif;
   if (tarif === OTHER) { const n = ($('#sheet-other').value || '').trim().slice(0, 40); tarif = n || OTHER; }
   // Doppelt wäre nur derselbe Ort mit derselben Karte am selben Tag.
   // Verschiedene Karten sind erlaubt: morgens Skitag, abends Hungerburgbahn zum Glühwein.
-  if (sheet.pid && S.visits.some(x => x.pid === sheet.pid && x.date === date && (x.tarif || OTHER) === tarif && x.id !== sheet.editId)) {
+  if (!sheet.multi && sheet.pid && S.visits.some(x => x.pid === sheet.pid && x.date === date && (x.tarif || OTHER) === tarif && x.id !== sheet.editId)) {
     sheet.error = `Du hast ${placeById(sheet.pid).name} am ${dateLabel(date)} mit dieser Karte schon eingetragen. Eine andere Karte am selben Tag geht. Um Preis oder Karte zu ändern, tipp den bestehenden Besuch an.`;
     keepSheetInputs(); renderSheet(); return;
   }
@@ -1563,6 +1627,19 @@ function saveVisit() {
     if (tarif !== OTHER) S.prices[pid + '|' + tarif] = v.price;
     save(); closeSheet(); render();
     toast('Änderungen gespeichert', () => { Object.assign(v, before); save(); render(); });
+    if (!wasReached && reachedNow()) setTimeout(celebrate, 400);
+    return;
+  }
+  if (sheet.multi) {
+    // Mehrere Tage: ein Besuch pro Tag, Tage mit genau diesem Eintrag werden übersprungen
+    const amount = Math.round(price * 100) / 100;
+    const fresh = sheet.dates.filter(d => !S.visits.some(x => x.pid === pid && x.date === d && (x.tarif || OTHER) === tarif)).sort();
+    const added = fresh.map((d, i) => ({ id: 'v' + newId() + i, pid, date: d, tarif, price: amount, t: Date.now() + i }));
+    S.visits.push(...added);
+    if (tarif !== OTHER) S.prices[pid + '|' + tarif] = amount;
+    save(); closeSheet(); render();
+    const ids = new Set(added.map(x => x.id));
+    toast(`${added.length} ${added.length === 1 ? 'Besuch' : 'Besuche'} gespeichert`, () => { S.visits = S.visits.filter(x => !ids.has(x.id)); save(); render(); });
     if (!wasReached && reachedNow()) setTimeout(celebrate, 400);
     return;
   }
@@ -1714,6 +1791,25 @@ const actions = {
   'close-sheet': closeSheet,
   'save-visit': saveVisit,
   'custom-cat': el => { keepSheetInputs(); sheet.custom.cat = el.dataset.cat; sheet.tarif = null; renderSheet(); },
+  'multi-on': () => {
+    keepSheetInputs();
+    const d = sheet.date || todayIso();
+    sheet.multi = true; sheet.dates = []; sheet.mMonth = [+d.slice(0, 4), +d.slice(5, 7) - 1];
+    renderSheet();
+  },
+  'multi-off': () => { keepSheetInputs(); sheet.multi = false; renderSheet(); },
+  'multi-day': el => {
+    keepSheetInputs();
+    const d = el.dataset.day, i = sheet.dates.indexOf(d);
+    if (i >= 0) sheet.dates.splice(i, 1); else sheet.dates.push(d);
+    sheet.error = ''; renderSheet();
+  },
+  'multi-month': el => {
+    keepSheetInputs();
+    let [y, m] = sheet.mMonth; m += +el.dataset.dir;
+    if (m < 0) { m = 11; y--; } if (m > 11) { m = 0; y++; }
+    sheet.mMonth = [y, m]; renderSheet();
+  },
   'quick-date': el => { keepSheetInputs(); sheet.date = el.dataset.date; renderSheet(); },
   'log-day': el => openSheet(null, null, el.dataset.day),
   'tarif': el => {
