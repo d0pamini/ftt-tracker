@@ -1526,7 +1526,7 @@ function renderSheetInner() {
   box.innerHTML = `<div class="grab" aria-hidden="true"></div>
     <div class="sheet-head"><button class="icon-btn" data-action="sheet-back" aria-label="Anderen Ort wählen">${ic('back')}</button><h2 id="sheet-title">${sheet.editId ? 'Besuch bearbeiten' : 'Besuch eintragen'}</h2><button class="icon-btn" data-action="close-sheet" aria-label="Schließen">${ic('close')}</button></div>
     <div class="sheet-body">
-      ${sheet.pid && LIMITS[sheet.pid] && !sheet.editId && seasonVisits().filter(v => v.pid === sheet.pid).length >= LIMITS[sheet.pid] ? `<div class="note warnnote" role="status">Du hast hier schon alle ${LIMITS[sheet.pid]} FTT-Zutritte dieser Saison genutzt. Weitere Tage zahlst du extra, die zählen nicht zur Ersparnis.</div>` : ''}
+      ${sheet.pid && LIMITS[sheet.pid] && !sheet.editId && !sheet.multi && seasonVisits().filter(v => v.pid === sheet.pid).length >= LIMITS[sheet.pid] ? `<div class="note warnnote" role="status">Du hast hier schon alle ${LIMITS[sheet.pid]} FTT-Zutritte dieser Saison genutzt. Weitere Tage zahlst du extra, die zählen nicht zur Ersparnis.</div>` : ''}
       <button class="place-head place-change" data-action="sheet-back" aria-label="${esc(p.name)}, Ort ändern">${sheet.custom ? catIco(p.cat) : placeIco(p)}<span class="main"><span class="name">${esc(p.name)}</span><span class="sub">${CATS[p.cat].label}${sheet.custom ? ', eigener Ort' : ''}</span></span><span class="change">Ändern</span></button>
       ${sheet.custom ? `<div class="field"><span class="lab">Kategorie</span><div class="chips">${Object.keys(CATS).map(c => `<button class="chip" data-action="custom-cat" data-cat="${c}" aria-pressed="${sheet.custom.cat === c}"><i class="dot" style="background:var(--c-${c})"></i>${CATS[c].short}</button>`).join('')}</div></div>` : ''}
       ${tarife.length > 1 ? `<div class="field"><span class="lab" id="tarif-lab">Welche Karte?</span>
@@ -1601,6 +1601,11 @@ function multiDatePicker(p) {
   }
   const canPrev = `${y}-${pad(m + 1)}` > SEASON.start.slice(0, 7), canNext = `${y}-${pad(m + 1)}` < today.slice(0, 7);
   const n = sheet.dates.length;
+  const lim = sheet.pid && LIMITS[sheet.pid];
+  const free = lim ? Math.max(0, lim - seasonVisits().filter(v => v.pid === sheet.pid).length) : 0;
+  const limNote = !lim ? '' : free === 0
+    ? `Du hast hier schon alle ${lim} FTT-Zutritte dieser Saison genutzt. Weitere Tage zahlst du extra, die zählen nicht zur Ersparnis.`
+    : n > free ? `Du hast hier noch ${free} von ${lim} FTT-Zutritten. ${n - free} der gewählten Tage ${n - free === 1 ? 'zählt' : 'zählen'} nicht zur Ersparnis.` : '';
   return `<div class="field"><span class="lab">An welchen Tagen warst du dort?</span>
     <div class="card mcal">
       <div class="cal-head">
@@ -1611,6 +1616,7 @@ function multiDatePicker(p) {
       <div class="cal">${['Mo','Di','Mi','Do','Fr','Sa','So'].map(w => `<span class="wd">${w}</span>`).join('')}${cells}</div>
     </div>
     <p class="hint"><b>${n ? n + (n === 1 ? ' Tag' : ' Tage') + ' ausgewählt' : 'Tipp alle Tage an, an denen du dort warst.'}</b>${already.size ? ' Umrandete Tage hast du hier schon eingetragen.' : ''}</p>
+    <div role="status">${limNote ? `<div class="note warnnote" style="margin:10px 0 0">${limNote}</div>` : ''}</div>
     <button class="linkish" style="padding-left:0" data-action="multi-off">Doch nur einen Tag</button></div>`;
 }
 function keepSheetInputs() {
