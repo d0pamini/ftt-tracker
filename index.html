@@ -376,6 +376,8 @@ button.catrow:disabled{cursor:default;opacity:.6}
 .tarif .tp{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;white-space:nowrap}
 .tarif .tp.missing{font-family:inherit;font-weight:600;font-size:13px;color:var(--muted)}
 .tag{display:inline-block;font-size:11.5px;font-weight:700;color:var(--muted)}
+.tag.over{color:var(--warm)}
+.amt s{color:var(--muted);font-weight:500}
 .tag.ok{color:var(--good)}
 
 /* Onboarding */
@@ -615,18 +617,32 @@ Object.assign(FTT_SLUG, {
 // Freibäder und Badeseen gelten laut AGB nur im Sommer
 const SUMMER_ONLY = ['baggersee-rossau','schwimmbad-schwaz','freibad-steinach','voelser-badl','strandperle','tivoli','zirl-bad',
   'alpenbad-wattens','familienbad-mutters','schwimmbad-hall','natterersee','schwimmbad-inzing','schwimmbad-mieders','badesee-weisslan'];
-// Sonderregelungen laut freizeitticket.at (AGB und Partnerseiten, Stand 24.09.2026)
-const LIMIT3 = { 'ski-arlberg': 3, 'ischgl': 3 };
+// Sonderregelungen laut freizeitticket.at (AGB und Partnerseiten, geprüft am 29.11.2026)
+// Zutritte pro Ticket: Besuche darüber zahlst du selber, sie zählen nicht zur Ersparnis.
+// Die Tiroler Landesmuseen zählen wir pro Haus, jede Partnerseite nennt eigene 3 Zutritte.
+const LIMITS = {
+  'ski-arlberg': 3, 'ischgl': 3, 'telfer-bad': 3, 'natterersee': 3, 'kristallwelten': 3, 'audioversum': 3,
+  'muenze-hall': 3, 'tiroler-abende': 3, 'volkskunstmuseum': 3, 'hofkirche': 3, 'zeughaus': 3, 'tirol-panorama': 3
+};
 const SPECIAL = {
   'ski-arlberg': 'Das FTT gilt für 3 Zutritte pro Saison, in ganz Ski Arlberg (auch Lech, Zürs, Warth-Schröcken, Sonnenkopf). Nicht genutzte Zutritte gelten auch im Sommer, dann nur in St. Anton.',
   'ischgl': 'Das FTT gilt für 3 Zutritte pro Saison und nur beim Erstzutritt in Ischgl, nicht in Samnaun. An bestimmten Konzert- und Eventtagen nicht gültig. Nicht genutzte Zutritte gelten auch im Sommer.',
   'hb-hoettinger-au': 'Einmal pro Tag, zeitlich begrenzt je nach Bad. Bei Zeitüberschreitung Nachzahlung, Sauna nicht inkludiert.',
   'hb-o-dorf': 'Einmal pro Tag, zeitlich begrenzt je nach Bad. Bei Zeitüberschreitung Nachzahlung, Sauna nicht inkludiert.',
   'hb-amraser': 'Einmal pro Tag, zeitlich begrenzt je nach Bad. Bei Zeitüberschreitung Nachzahlung, Sauna nicht inkludiert.',
-  'tivoli': 'Einmal pro Tag. Gilt nur im Sommer.', 'baggersee-rossau': 'Einmal pro Tag. Gilt nur im Sommer.'
+  'tivoli': 'Einmal pro Tag. Gilt nur im Sommer.', 'baggersee-rossau': 'Einmal pro Tag. Gilt nur im Sommer.',
+  'telfer-bad': 'Das FTT gilt für 3 Zutritte ins Schwimmbad. Sauna und Wellness sind nicht inkludiert.'
 };
-['telfer-bad','natterersee','kristallwelten','volkskunstmuseum','hofkirche','zeughaus','tirol-panorama','audioversum','muenze-hall','tiroler-abende']
-  .forEach(id => { SPECIAL[id] = SPECIAL[id] || 'Hier gilt eine Sonderregelung des Freizeittickets. Details auf der Partnerseite beim Freizeitticket.'; });
+Object.keys(LIMITS).forEach(id => { SPECIAL[id] = SPECIAL[id] || `Das FTT gilt hier für ${LIMITS[id]} Zutritte pro Saison. Weitere Besuche zahlst du selber.`; });
+// Besuche über dem Limit: nach Datum sortiert zählen nur die ersten Zutritte der Saison
+function overLimit(visits = S.visits) {
+  const ids = new Set(), n = {};
+  visits.filter(v => LIMITS[v.pid] && inSeason(v.date)).sort((a, b) => a.date.localeCompare(b.date) || a.t - b.t)
+    .forEach(v => { n[v.pid] = (n[v.pid] || 0) + 1; if (n[v.pid] > LIMITS[v.pid]) ids.add(v.id); });
+  return ids;
+}
+// Wert einer Liste von Besuchen, ohne die Besuche über dem Limit
+const worthOf = (vs, over = overLimit()) => vs.reduce((a, v) => a + (over.has(v.id) ? 0 : v.price), 0);
 const fttLink = pid => {
   if (FTT_SLUG[pid]) return 'https://www.freizeitticket.at/' + FTT_SLUG[pid] + '/';
   const p = PARTNERS.find(x => x.id === pid);
@@ -797,7 +813,7 @@ function lastTarif(pid) {
 const greet = () => { const h = new Date().getHours(); return h < 11 ? 'Guten Morgen' : h < 18 ? 'Servus' : 'Guten Abend'; };
 const personName = (pr, fallback = 'Ich') => (pr.profile && pr.profile.name) || fallback;
 const initial = pr => personName(pr, '?').trim().charAt(0).toUpperCase() || '?';
-function personSum(pr) { return pr.visits.filter(v => inSeason(v.date)).reduce((a, v) => a + v.price, 0); }
+function personSum(pr) { return worthOf(pr.visits.filter(v => inSeason(v.date)), overLimit(pr.visits)); }
 // Profiltiere als Emoji: vom Betriebssystem professionell gezeichnet, frei verwendbar, keine Lizenzfragen
 const ANIMALS = {
   steinbock:  { name: 'Steinbock',  emoji: '🐐', bg: '#CFE3F5' },
@@ -887,9 +903,10 @@ const placeIco = (p, size = 22) => p.cat === 'berg' && !String(p.id).startsWith(
 const catIco = (cat, size = 20) => `<span class="ico k-${cat}">${ic(cat, size)}</span>`;
 function visitRow(v, withDelete) {
   const p = placeById(v.pid);
-  return `<div class="row"><button class="row-btn" data-action="edit-visit" data-id="${v.id}" aria-label="Besuch ${esc(p.name)} am ${dateLabel(v.date)} bearbeiten">${placeIco(p)}
-    <span class="main"><span class="name">${esc(p.name)}</span><span class="sub">${dateLabel(v.date)}${v.tarif ? ', ' + esc(v.tarif) : ''}</span></span>
-    <span class="amt">${eur(v.price)}</span></button>
+  const over = overLimit().has(v.id);
+  return `<div class="row"><button class="row-btn" data-action="edit-visit" data-id="${v.id}" aria-label="Besuch ${esc(p.name)} am ${dateLabel(v.date)}${over ? ', über dem FTT-Limit, zählt nicht zur Ersparnis' : ''}, bearbeiten">${placeIco(p)}
+    <span class="main"><span class="name">${esc(p.name)}</span><span class="sub">${dateLabel(v.date)}${v.tarif ? ', ' + esc(v.tarif) : ''}</span>${over ? `<span class="tag over">Über dem Limit, zählt nicht</span>` : ''}</span>
+    <span class="amt">${over ? `<s>${eur(v.price)}</s>` : eur(v.price)}</span></button>
     ${withDelete ? `<button class="icon-btn" data-action="del" data-id="${v.id}" aria-label="Besuch ${esc(p.name)} am ${dateLabel(v.date)} löschen">${ic('trash', 20)}</button>` : ''}
   </div>`;
 }
@@ -950,10 +967,11 @@ function navHtml() {
 function viewOverview() {
   const price = ticketPrice();
   const vs = seasonVisits();
-  const sum = vs.reduce((a, v) => a + v.price, 0);
+  const sum = worthOf(vs);
   const pct = price ? sum / price : 0;
   const rest = price - sum;
-  const avg = vs.length ? sum / vs.length : 0;
+  const counted = vs.length - overLimit().size;   // Besuche über dem Limit ziehen den Schnitt nicht runter
+  const avg = counted ? sum / counted : 0;
   const bergDays = new Set(vs.filter(v => placeById(v.pid).cat === 'berg').map(v => v.date)).size;
 
   let msg, sub;
@@ -1036,7 +1054,7 @@ function viewVerlauf() {
   const monthKey = `${y}-${pad(m + 1)}`;
   const monthVisits = S.visits.filter(v => v.date.startsWith(monthKey)).sort((a, b) => b.date.localeCompare(a.date) || b.t - a.t);
   const shown = ui.day ? monthVisits.filter(v => v.date === ui.day) : monthVisits;
-  const monthSum = monthVisits.reduce((a, v) => a + v.price, 0);
+  const monthSum = worthOf(monthVisits);
 
   return `<main class="wrap">
     <header class="top"><div style="min-width:0"><div class="eyebrow">Saison ${SEASON.label}</div><h1>Kalender</h1></div>${avatarBtn()}</header>
@@ -1147,21 +1165,22 @@ function orteGrid() {
 
 function seasonStats() {
   const vs = seasonVisits();
-  const sum = vs.reduce((a, v) => a + v.price, 0);
+  const over = overLimit();
+  const sum = worthOf(vs, over);
   const months = [];
   for (let i = 0; i < 12; i++) {
     const d = new Date(2026, 9 + i, 1);
     const key = d.getFullYear() + '-' + pad(d.getMonth() + 1);
     const mv = vs.filter(v => v.date.startsWith(key));
-    months.push({ key, label: MONTHS[d.getMonth()].slice(0, 3), name: MONTHS[d.getMonth()] + ' ' + d.getFullYear(), sum: mv.reduce((a, v) => a + v.price, 0), n: mv.length });
+    months.push({ key, label: MONTHS[d.getMonth()].slice(0, 3), name: MONTHS[d.getMonth()] + ' ' + d.getFullYear(), sum: worthOf(mv, over), n: mv.length });
   }
   const cats = Object.keys(CATS).map(c => {
     const cv = vs.filter(v => placeById(v.pid).cat === c);
-    return { c, n: cv.length, sum: cv.reduce((a, v) => a + v.price, 0) };
+    return { c, n: cv.length, sum: worthOf(cv, over) };
   });
   const byPlace = {}; vs.forEach(v => byPlace[v.pid] = (byPlace[v.pid] || 0) + 1);
   const topPlaces = Object.keys(byPlace).sort((a, b) => byPlace[b] - byPlace[a]).slice(0, 3).map(id => ({ name: placeById(id).name, n: byPlace[id] }));
-  const byDay = {}; vs.forEach(v => byDay[v.date] = (byDay[v.date] || 0) + v.price);
+  const byDay = {}; vs.forEach(v => byDay[v.date] = (byDay[v.date] || 0) + (over.has(v.id) ? 0 : v.price));
   const bestDay = Object.keys(byDay).sort((a, b) => byDay[b] - byDay[a])[0];
   const bestMonth = months.slice().sort((a, b) => b.sum - a.sum)[0];
   return { vs, sum, months, cats, topPlaces, bestDay, bestDaySum: bestDay ? byDay[bestDay] : 0, bestMonth, days: Object.keys(byDay).length };
@@ -1202,13 +1221,13 @@ function viewStatistik() {
 function renderStatList(box) {
   const vs = seasonVisits().filter(v => sheet.kind === 'month' ? v.date.startsWith(sheet.key) : placeById(v.pid).cat === sheet.key);
   const title = sheet.kind === 'month' ? (() => { const [y, m] = sheet.key.split('-'); return MONTHS[+m - 1] + ' ' + y; })() : CATS[sheet.key].label;
-  const byPlace = {};
-  vs.forEach(v => { const b = byPlace[v.pid] = byPlace[v.pid] || { n: 0, sum: 0, last: v.date }; b.n++; b.sum += v.price; if (v.date > b.last) b.last = v.date; });
+  const byPlace = {}, over = overLimit();
+  vs.forEach(v => { const b = byPlace[v.pid] = byPlace[v.pid] || { n: 0, sum: 0, last: v.date }; b.n++; b.sum += over.has(v.id) ? 0 : v.price; if (v.date > b.last) b.last = v.date; });
   const ids = Object.keys(byPlace).sort((a, b) => byPlace[b].sum - byPlace[a].sum);
   box.innerHTML = `<div class="grab" aria-hidden="true"></div>
     <div class="sheet-head"><h2 id="sheet-title">${esc(title)}</h2><button class="icon-btn" data-action="close-sheet" aria-label="Schließen">${ic('close')}</button></div>
     <div class="sheet-body">
-      <p class="hint">${vs.length} ${vs.length === 1 ? 'Besuch' : 'Besuche'}, ${eur(vs.reduce((a, v) => a + v.price, 0))} Wert</p>
+      <p class="hint">${vs.length} ${vs.length === 1 ? 'Besuch' : 'Besuche'}, ${eur(worthOf(vs, over))} Wert</p>
       <div class="list" style="margin-top:10px">${ids.map(id => { const p = placeById(id), b = byPlace[id];
         return `<button class="row" data-action="place" data-pid="${esc(id)}">${placeIco(p)}
           <span class="main"><span class="name">${esc(p.name)}</span><span class="sub">${b.n}×, zuletzt ${dateLabel(b.last)}</span></span>
@@ -1437,7 +1456,7 @@ function renderPlace(box) {
     <div class="sheet-body">
       <div class="place-head">${placeIco(p)}<div class="main"><span class="name">${CATS[p.cat].label}</span>
         <span class="sub">${vs.length ? `${vs.length}× besucht, zuletzt ${dateLabel(vs[0].date)}` : 'Diese Saison noch nicht besucht'}</span></div></div>
-      ${LIMIT3[p.id] ? `<div class="limit"><b>${Math.min(vs.length, LIMIT3[p.id])} von ${LIMIT3[p.id]} Zutritten genutzt</b><span class="dots">${Array.from({ length: LIMIT3[p.id] }, (_, i) => `<i class="${i < vs.length ? 'on' : ''}"></i>`).join('')}</span></div>` : ''}
+      ${LIMITS[p.id] ? `<div class="limit"><b>${Math.min(vs.length, LIMITS[p.id])} von ${LIMITS[p.id]} Zutritten genutzt</b><span class="dots" aria-hidden="true">${Array.from({ length: LIMITS[p.id] }, (_, i) => `<i class="${i < vs.length ? 'on' : ''}"></i>`).join('')}</span></div>${vs.length > LIMITS[p.id] ? `<p class="hint">${vs.length - LIMITS[p.id]} ${vs.length - LIMITS[p.id] === 1 ? 'Besuch liegt' : 'Besuche liegen'} über dem Limit und ${vs.length - LIMITS[p.id] === 1 ? 'zählt' : 'zählen'} nicht zur Ersparnis.</p>` : ''}` : ''}
       ${SPECIAL[p.id] || SUMMER_ONLY.includes(p.id) ? `<div class="note">${esc(SPECIAL[p.id] || 'Freibäder und Badeseen sind mit dem FTT nur im Sommer inkludiert.')}${SPECIAL[p.id] && SUMMER_ONLY.includes(p.id) && !SPECIAL[p.id].includes('Sommer') ? ' Gilt nur im Sommer.' : ''}</div>` : ''}
       <div class="field"><span class="lab">Preise ohne Freizeitticket (${esc(kat)})</span>
         <div class="card price-table" style="padding:6px 16px">${rows.length ? '' : '<div class="kv"><span>Noch keine Preise hinterlegt</span><b>–</b></div>'}${rows.map(t => { const pr = priceFor(p.id, t);
@@ -1507,7 +1526,7 @@ function renderSheetInner() {
   box.innerHTML = `<div class="grab" aria-hidden="true"></div>
     <div class="sheet-head"><button class="icon-btn" data-action="sheet-back" aria-label="Anderen Ort wählen">${ic('back')}</button><h2 id="sheet-title">${sheet.editId ? 'Besuch bearbeiten' : 'Besuch eintragen'}</h2><button class="icon-btn" data-action="close-sheet" aria-label="Schließen">${ic('close')}</button></div>
     <div class="sheet-body">
-      ${sheet.pid && LIMIT3[sheet.pid] && !sheet.editId && seasonVisits().filter(v => v.pid === sheet.pid).length >= LIMIT3[sheet.pid] ? `<div class="note warnnote">Du hast hier schon alle ${LIMIT3[sheet.pid]} FTT-Zutritte dieser Saison genutzt. Weitere Tage zahlst du extra, die zählen nicht zur Ersparnis.</div>` : ''}
+      ${sheet.pid && LIMITS[sheet.pid] && !sheet.editId && seasonVisits().filter(v => v.pid === sheet.pid).length >= LIMITS[sheet.pid] ? `<div class="note warnnote" role="status">Du hast hier schon alle ${LIMITS[sheet.pid]} FTT-Zutritte dieser Saison genutzt. Weitere Tage zahlst du extra, die zählen nicht zur Ersparnis.</div>` : ''}
       <button class="place-head place-change" data-action="sheet-back" aria-label="${esc(p.name)}, Ort ändern">${sheet.custom ? catIco(p.cat) : placeIco(p)}<span class="main"><span class="name">${esc(p.name)}</span><span class="sub">${CATS[p.cat].label}${sheet.custom ? ', eigener Ort' : ''}</span></span><span class="change">Ändern</span></button>
       ${sheet.custom ? `<div class="field"><span class="lab">Kategorie</span><div class="chips">${Object.keys(CATS).map(c => `<button class="chip" data-action="custom-cat" data-cat="${c}" aria-pressed="${sheet.custom.cat === c}"><i class="dot" style="background:var(--c-${c})"></i>${CATS[c].short}</button>`).join('')}</div></div>` : ''}
       ${tarife.length > 1 ? `<div class="field"><span class="lab" id="tarif-lab">Welche Karte?</span>
@@ -1654,7 +1673,7 @@ function saveVisit() {
 }
 
 /* ---------- Feier: Konfetti ---------- */
-const reachedNow = () => { const vs = seasonVisits(); const price = ticketPrice(); return vs.length > 0 && price - vs.reduce((a, v) => a + v.price, 0) <= 0; };
+const reachedNow = () => { const vs = seasonVisits(); const price = ticketPrice(); return vs.length > 0 && price - worthOf(vs) <= 0; };
 function confetti(duration = 3200) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const c = document.createElement('canvas'); c.className = 'confetti'; c.setAttribute('aria-hidden', 'true');
@@ -1692,7 +1711,7 @@ function celebrate() {
   setTimeout(() => confetti(), 150);
 }
 function renderParty(box) {
-  const vs = seasonVisits(); const price = ticketPrice(); const sum = vs.reduce((a, v) => a + v.price, 0);
+  const vs = seasonVisits(); const price = ticketPrice(); const sum = worthOf(vs);
   box.innerHTML = `<div class="grab" aria-hidden="true"></div>
     <div class="sheet-head"><span style="flex:1"></span><button class="icon-btn" data-action="close-sheet" aria-label="Schließen">${ic('close')}</button></div>
     <div class="sheet-body party">
